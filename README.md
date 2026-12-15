@@ -95,21 +95,9 @@ Follow [docs/pi-kiosk.md](docs/pi-kiosk.md). In short, you copy one file to the 
 
 **Caliber groups.** Some cartridges are separate calibers because of the load (9mm Luger subsonic and supersonic, or blanks) but are one caliber to a magazine. On **Calibers**, tap *Manage groups* to add a group such as *9mm Luger*, then pick it in each member caliber's *Group* box. In the magazine form you can then choose the group, and the Magazines page and label CSV show the group name. Nothing else changes: ammo, labels, inventory and low-stock levels still use each caliber on its own.
 
-**Updating prices.** A product's cost is its current price per round. To refresh them, enter a [parse.bot](https://parse.bot) API key under **Settings → Ammo prices**, set *Searches per minute* to match your plan, and enter your *Tax %* (0 if you don't want tax added). Then choose *Match calibers to AmmoSeek* and tap *Update prices* on **Products**.
+**Keeping prices current.** A product's cost is the price you paid per box, entered by hand on the product (the date it was last set is shown in the list). To prompt you when it matters, a finished check in that is larger than the last 30 days of check outs is treated as a likely purchase. The kiosk then asks, product by product, for the cost per box: enter it on the keypad, tap *Same price* to confirm the one on record, or *Skip*. Anything you skip, and every flagged product, waits on **Needs details** under *Prices to confirm* (with a count on the badge and dashboard), where you can type the price, tap *Still right*, or *Dismiss* it when the ammo was only returned. Editing the cost on the product clears the flag too.
 
-![Settings: API key, searches per minute and tax rate](docs/images/admin-price-settings.png)
-
-Pick one product, a caliber, everything, or only the products not updated in 90+ days. For all but one product you get a list to untick any you want left out.
-
-![Choosing which products to check](docs/images/admin-price-update.png)
-
-Quartermaster searches AmmoSeek's in-stock listings (through parse.bot, an unofficial third-party service) for each product by brand, grain, case material and the caliber's keywords, and proposes the average price per round of the listings that match by brand, grain, bullet type and name. Each search asks for the first 40 listings (cheapest first), and every listing the service sends back is used. Only new listings with a shipping rating of 5.0 or better (or free) and no purchase limit count, and listings that are one round, or under half or over double the current price, are ignored. The cost per round includes shipping and tax: $0.025 a round is added when shipping is not free (a "conditionally free" rating counts as not free), then your tax rate is added on top. The review screen shows each product's current and proposed price and everything the search matched on; tick the prices you want and save. Nothing is looked up or changed unless you do this, and mixed, surplus and unbranded ammo is skipped (blanks are priced from all blank listings). Cheaper searches: products that share a caliber, grain, brand, case and keywords share one search.
-
-![Reviewing the proposed prices](docs/images/admin-price-review.png)
-
-**Service limits.** parse.bot limits both searches per minute and requests per day (its free plan was listed at 5 a minute and 100 a day). When it answers "rate limited", Quartermaster waits as the service asks (or 20, 40 and 60 seconds) and retries up to three times. If the wait is longer than 5 minutes, or the daily limit is reached, the check stops and says when to try again by hand. The remaining daily requests are shown in the Update prices window once the service has reported them, and a search that does not complete does not count as used.
-
-**Case material, blanks and keywords.** Products have an optional *Case material* and a *Blank* checkbox, and each caliber can have *must include* / *must exclude* words (Settings → Match calibers to AmmoSeek). Price searches use them to narrow the listings, for example to keep a birdshot caliber away from buckshot and slugs. After a price check, *View the search log* shows what was sent to the service, what came back and why each listing was used or skipped; the log is kept only in memory.
+**Case material and blanks.** Products have an optional *Case material* (Brass, Steel, Aluminum, Composite or Alloy) and a *Blank* checkbox. They show in the product list and the CSV export and import.
 
 **Backup and restore.** *Settings* has a button to download a backup of everything (except the PIN) and one to restore from it. Backups are manual.
 

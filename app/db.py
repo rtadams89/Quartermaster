@@ -54,12 +54,16 @@ def upgrade_schema() -> None:
             con.exec_driver_sql("ALTER TABLE products ADD COLUMN is_blank BOOLEAN NOT NULL DEFAULT 0")
         if have and "price_updated" not in have:
             con.exec_driver_sql("ALTER TABLE products ADD COLUMN price_updated DATETIME")
+        if have and "price_review_at" not in have:
+            con.exec_driver_sql("ALTER TABLE products ADD COLUMN price_review_at DATETIME")
         have = {r[1] for r in con.exec_driver_sql('PRAGMA table_info("calibers")')}
         if have and "group_id" not in have:
             con.exec_driver_sql("ALTER TABLE calibers ADD COLUMN group_id INTEGER REFERENCES caliber_groups(id)")
         have = {r[1] for r in con.exec_driver_sql('PRAGMA table_info("magazine_items")')}
         if have and "material" not in have:
             con.exec_driver_sql("ALTER TABLE magazine_items ADD COLUMN material VARCHAR(80) NOT NULL DEFAULT ''")
+        if con.exec_driver_sql("SELECT name FROM sqlite_master WHERE name = 'settings'").first():
+            con.exec_driver_sql("DELETE FROM settings WHERE key LIKE 'price\\_%' ESCAPE '\\'")
 
 
 def get_db():

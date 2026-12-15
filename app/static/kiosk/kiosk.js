@@ -1,5 +1,5 @@
-import { get, post, patch, del, sendBlob, watchSession, watchBuild } from '/shared/api.js';
-import { h, clear, fmtInt, fmtPriceRange, toast } from '/shared/dom.js';
+import { get, post, put, patch, del, sendBlob, watchSession, watchBuild } from '/shared/api.js';
+import { h, clear, fmtInt, fmtMoney, fmtPriceRange, toast } from '/shared/dom.js';
 import { renderLogin } from '/shared/login.js';
 import { detectCamera, createCamera } from '/kiosk/camera.js';
 
@@ -153,11 +153,11 @@ function confirmDialog({ title, text, items, ok = 'OK', cancel = 'Cancel', dange
   });
 }
 
-function keypad({ title, value = '', maxLen = 3, allowCode = false, okLabel = 'OK', onOk }) {
+function keypad({ title, value = '', maxLen = 3, allowCode = false, money = false, okLabel = 'OK', onOk }) {
   let v = String(value);
   let fresh = v !== ''; // a pre-filled value is replaced by the first digit typed
   const disp = h('div', { class: 'numdisplay' });
-  const paint = () => { disp.textContent = v || '—'; };
+  const paint = () => { disp.textContent = money ? fmtMoney(Number(v || 0) / 100) : v || '—'; };
   const key = (label, fn, cls) => h('button', { type: 'button', class: cls || '', onclick: () => { fn(); paint(); } }, label);
   const digit = (d) => key(d, () => {
     if (fresh) { v = ''; fresh = false; }
@@ -172,7 +172,7 @@ function keypad({ title, value = '', maxLen = 3, allowCode = false, okLabel = 'O
     h('h2', {}, title), disp, pad,
     h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => close() }, 'Cancel'),
-      h('button', { class: 'btn primary', onclick: () => { if (v) { close(); onOk(v); } } }, okLabel))));
+      h('button', { class: 'btn primary', onclick: () => { if (v) { close(); onOk(money ? (Number(v) / 100).toFixed(2) : v); } } }, okLabel))));
   paint();
 }
 
@@ -610,12 +610,40 @@ async function finish() {
       r.magazines > 0 && h('div', { class: 'big' }, `${plural(r.magazines, 'magazine')} checked ${r.kind}`),
       r.items > 0 && h('div', { class: 'muted' }, plural(r.items, 'item')));
     app.append(done);
-    setTimeout(() => { if (done.isConnected) { done.remove(); showHome(); } }, 1600);
+    const prompts = r.price_prompts || [];
+    setTimeout(async () => {
+      if (!done.isConnected) return;
+      done.remove();
+      showHome();
+      for (const p of prompts) await askPrice(p);
+    }, 1600);
   } catch (e) {
     toast(e.message, 'error');
   } finally {
     finishing = false;
   }
+}
+
+/** After a check in that looks like a purchase: enter the cost, keep the current price, or skip it for later. */
+function askPrice(p) {
+  return new Promise((resolve) => {
+    const unit = p.single ? 'round' : 'box';
+    const close = modal(h('div', { class: 'dialog' },
+      h('h2', {}, 'New purchase?'),
+      h('p', {}, h('b', {}, p.label), p.spec ? ` · ${p.spec}` : ''),
+      h('p', {}, `${plural(p.boxes, unit)} more than were checked out lately`),
+      h('p', {}, p.cost_per_box == null ? 'No price on record.' : `Price on record: ${fmtMoney(p.cost_per_box)} per ${unit}`),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', onclick: () => { close(); resolve(); } }, 'Skip'),
+        p.cost_per_box == null ? null : h('button', { class: 'btn', onclick: async () => {
+          try { await put(`/api/products/${p.product_id}/price`, {}); toast('Price confirmed', 'ok'); } catch (e) { toast(e.message, 'error'); }
+          close(); resolve();
+        } }, 'Same price'),
+        h('button', { class: 'btn primary', onclick: () => keypad({ title: `Cost per ${unit}`, money: true, maxLen: 8, okLabel: 'Save', onOk: async (v) => {
+          try { await put(`/api/products/${p.product_id}/price`, { cost_per_box: Number(v) }); toast('Price saved', 'ok'); } catch (e) { toast(e.message, 'error'); }
+          close(); resolve();
+        } }) }, 'Enter price'))));
+  });
 }
 
 // ---------------------------------------------------------------- inventory

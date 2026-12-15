@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import security
@@ -16,6 +16,7 @@ from ..services import code_for_product, magazine_dict, magazine_states, on_hand
 router = APIRouter(prefix="/api/batches", dependencies=[Depends(security.require_auth)])
 
 MAX_QTY = 99999
+PURCHASE_WINDOW_DAYS = 30  # a check in larger than this many days of check outs looks like a purchase
 
 
 class NewBatch(BaseModel):
@@ -208,6 +209,28 @@ def set_quantity(batch_id: int, item_id: int, body: QtyIn, db: Session = Depends
     return _batch_dict(db, b)
 
 
+def _price_prompts(db: Session, b: Batch, now) -> list[dict]:
+    """Products whose check in is larger than what was checked out recently, flagged for a price confirmation."""
+    arrived: dict[int, int] = {}
+    for i in b.items:
+        bc = db.get(Barcode, i.code)
+        if bc and bc.product_id:
+            arrived[bc.product_id] = arrived.get(bc.product_id, 0) + i.quantity
+    since = now - timedelta(days=PURCHASE_WINDOW_DAYS)
+    prompts = []
+    for pid, quantity in arrived.items():
+        out = db.scalar(select(func.coalesce(func.sum(-Transaction.boxes), 0)).join(Barcode, Barcode.code == Transaction.code)
+                        .where(Barcode.product_id == pid, Transaction.kind == "out", Transaction.ts >= since))
+        if quantity <= out:
+            continue
+        p = db.get(Product, pid)
+        p.price_review_at = now
+        d = product_dict(p)
+        prompts.append({"product_id": pid, "label": d["label"], "spec": spec_text(p), "boxes": quantity - out, "single": d["single"],
+                        "cost_per_box": p.cost_per_box, "price_updated": d["price_updated"]})
+    return prompts
+
+
 @router.post("/{batch_id}/finish")
 def finish(batch_id: int, db: Session = Depends(get_db)):
     b = _draft(db, batch_id)
@@ -230,9 +253,10 @@ def finish(batch_id: int, db: Session = Depends(get_db)):
             boxes += i.quantity
     for m in b.magazines:
         db.add(MagazineEvent(ts=now, serial=m.serial, kind=b.kind, batch_id=b.id))
+    prompts = _price_prompts(db, b, now) if b.kind == "in" else []
     b.status, b.finished_at = "finished", now
     db.commit()
-    return {"ok": True, "kind": b.kind, "items": len(b.items), "boxes": boxes, "rounds": rounds, "magazines": len(b.magazines)}
+    return {"ok": True, "kind": b.kind, "items": len(b.items), "boxes": boxes, "rounds": rounds, "magazines": len(b.magazines), "price_prompts": prompts}
 
 
 @router.post("/{batch_id}/cancel")

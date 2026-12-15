@@ -2,6 +2,12 @@
 
 All notable changes to Quartermaster, newest first.
 
+## 1.19.0
+- **Removed the automatic price lookup** (the parse.bot / AmmoSeek integration), including the Update prices window, the API key, searches-per-minute and tax settings, caliber matching and keywords, and the search log. Prices are now entered by hand. Case material, Blank and the price-updated date stay on products. Leftover price-lookup settings are deleted on startup and are not restored from old backups.
+- **Purchase prompts.** After a check in is finished, any product whose check in is larger than the last 30 days of check outs is treated as a likely purchase. The kiosk asks for the cost per box (keypad in dollars and cents), or *Same price* to confirm the current one, or *Skip*.
+- **Prices to confirm.** Flagged products wait on the Needs details page, with a count on its badge and on the dashboard card. Type the price, tap *Still right*, or *Dismiss*. Setting a price on the product clears the flag.
+- Backups include the new flag; older backups restore without it.
+
 ## 1.18.3
 - Documentation: the README's price-update section now covers shipping and tax, the Tax % setting, using every listing returned, the service limits, and has screenshots of the settings, product list and review screens. The update window's description and the review screen's note mention shipping and tax.
 

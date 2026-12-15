@@ -216,22 +216,26 @@ def list_brands(db: Session = Depends(get_db)):
 @router.get("/needs-details")
 def needs_details(db: Session = Depends(get_db)):
     """Everything that still needs filling in: scanned codes with no product, and products missing a
-    cost, manufacturer, bullet type or bullet weight."""
+    cost, manufacturer, bullet type or bullet weight, and products whose price should be confirmed after a purchase."""
     items, unidentified = inventory_by_product(db)
     boxes = {i["id"]: i["boxes"] for i in items}
     photos = photo_codes(db)
     mins = minimums(db)
-    products = []
+    products, review = [], []
     for p in db.scalars(select(Product)):
         missing = missing_details(p)
-        if missing:
+        if missing or p.price_review_at:
             d = _product_full(db, p, photos, mins)
-            d["missing"] = missing
             d["boxes"] = boxes.get(p.id, 0)
-            products.append(d)
+            if missing:
+                products.append({**d, "missing": missing})
+            if p.price_review_at:
+                review.append(d)
     products.sort(key=lambda d: ((d["caliber"] or "").lower(), d["label"].lower()))
+    review.sort(key=lambda d: d["price_review_at"], reverse=True)
     unidentified.sort(key=lambda u: u["last_activity"] or u["first_seen_at"], reverse=True)
-    return {"unidentified": unidentified, "products": products, "count": len(unidentified) + len(products)}
+    flagged = len({d["id"] for d in products} | {d["id"] for d in review})
+    return {"unidentified": unidentified, "products": products, "review": review, "count": len(unidentified) + flagged}
 
 
 @router.get("/products")
@@ -283,11 +287,41 @@ def update_product(pid: int, body: ProductIn, db: Session = Depends(get_db)):
     fields["brand"] = canonical_brand(db, body.brand, pid)
     if fields["cost_per_box"] != p.cost_per_box:
         p.price_updated = utcnow() if fields["cost_per_box"] is not None else None
+        p.price_review_at = None
     for k, v in fields.items():
         setattr(p, k, v)
     set_minimum(db, "product", pid, body.min_rounds)
     db.commit()
     return _product_full(db, p)
+
+
+class PriceIn(BaseModel):
+    cost_per_box: float | None = Field(default=None, ge=0, le=1e7)
+
+
+@router.put("/products/{pid}/price")
+def set_price(pid: int, body: PriceIn, db: Session = Depends(get_db)):
+    """Set a product's cost per box, or with no value confirm the current one, and stamp the date."""
+    p = db.get(Product, pid)
+    if not p:
+        raise HTTPException(404, "Product not found")
+    if body.cost_per_box is not None:
+        p.cost_per_box = round(body.cost_per_box, 2)
+    elif p.cost_per_box is None:
+        raise HTTPException(400, "Enter a price")
+    p.price_updated, p.price_review_at = utcnow(), None
+    db.commit()
+    return _product_full(db, p)
+
+
+@router.delete("/products/{pid}/price-review")
+def dismiss_price_review(pid: int, db: Session = Depends(get_db)):
+    p = db.get(Product, pid)
+    if not p:
+        raise HTTPException(404, "Product not found")
+    p.price_review_at = None
+    db.commit()
+    return {"ok": True}
 
 
 @router.delete("/products/{pid}")

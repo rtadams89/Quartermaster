@@ -107,10 +107,6 @@ const boxesCell = (n) => td(h('span', { class: n < 0 ? 'neg' : '' }, fmtInt(n)),
 /** m/d/yy h:mm, 24-hour. */
 const fmtPriceDate = (iso) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(-2)} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const specOf = (p, { naWeight = true } = {}) => [p.bullet_weight_gr === 0 ? (naWeight ? 'N/A' : '') : p.bullet_weight_gr ? `${p.bullet_weight_gr} gr` : '', p.bullet_type, p.is_blank ? 'Blank' : '', p.rounds_per_box === 1 ? 'by the round' : `${p.rounds_per_box}/box`, naWeight && p.indoor_safe === false ? 'Outdoor only' : ''].filter(Boolean).join(' · ');
-/** The product attributes a price search matches on, one line under the product name. */
-const matchLine = (m) => m && h('div', { class: 'muted', style: { fontSize: '12px' } }, [
-  `Brand: ${m.brand || '—'}`, `Name: ${m.name || '—'}`, `Grain: ${m.grain ? `${m.grain} gr` : '—'}`, `Type: ${m.bullet_type || '—'}`, `Case: ${m.case_material || '—'}`, `Blank: ${m.is_blank ? 'yes' : 'no'}`,
-  `AmmoSeek caliber: ${m.slug || '—'}`, m.include && `Must include: ${m.include}`, m.exclude && `Must exclude: ${m.exclude}`].filter(Boolean).join(' · '));
 /** The same, for a printed label: no weight line at all when the weight is N/A. */
 const labelSpecOf = (p) => specOf(p, { naWeight: false });
 // Products with 1 round per box are counted, and shown, by the round.
@@ -449,7 +445,7 @@ async function dashboard() {
         h('div', { class: 'k' }, 'Out of stock'), h('div', { class: 'v' }, fmtInt(gone.length)),
         h('div', { class: 'sub', style: { margin: '4px 0 0' } }, gone.length ? nameList(gone.map((c) => c.name)) : 'No caliber is empty'))),
       h('div', { class: 'card' + (need.count ? ' warn' : '') }, h('a', { href: '#/details' }, h('div', { class: 'k' }, 'Needs details'), h('div', { class: 'v' }, fmtInt(need.count)),
-        h('div', { class: 'sub', style: { margin: '4px 0 0' } }, need.count ? [need.unidentified.length && `${fmtInt(need.unidentified.length)} unidentified code${need.unidentified.length === 1 ? '' : 's'}`, need.products.length && `${fmtInt(need.products.length)} product${need.products.length === 1 ? '' : 's'} missing details`].filter(Boolean).join(' · ') : 'Everything is filled in')))),
+        h('div', { class: 'sub', style: { margin: '4px 0 0' } }, need.count ? [need.unidentified.length && `${fmtInt(need.unidentified.length)} unidentified code${need.unidentified.length === 1 ? '' : 's'}`, need.products.length && `${fmtInt(need.products.length)} product${need.products.length === 1 ? '' : 's'} missing details`, need.review.length && `${fmtInt(need.review.length)} price${need.review.length === 1 ? '' : 's'} to confirm`].filter(Boolean).join(' · ') : 'Everything is filled in')))),
     low.count ? [h('h2', {}, 'Running low'), table(['Item', ['On hand (rounds)', 'num'], ['Alert below', 'num']], [
       ...low.calibers.map((c) => h('tr', {}, td([h('b', {}, c.name), ' ', h('span', { class: 'muted' }, 'caliber')]), td(fmtInt(c.rounds), 'num'), td(fmtInt(c.min_rounds), 'num'))),
       ...low.products.map((p) => h('tr', {}, td([h('b', {}, p.label), ' ', h('span', { class: 'muted' }, p.caliber || '')]), td(fmtInt(p.rounds), 'num'), td(fmtInt(p.min_rounds), 'num'))),
@@ -722,11 +718,29 @@ async function identifyDialog(code, done, hasPhoto = false) {
 }
 
 /** Scanned codes with no product, and products missing a cost, manufacturer, bullet type or weight. */
+/** One row of the prices-to-confirm table: type what was paid, keep the price on record, or dismiss. */
+function reviewRow(p, reload) {
+  const unit = p.single ? 'round' : 'box';
+  const input = h('input', { type: 'number', min: 0, step: '0.01', placeholder: 'Cost', style: { width: '90px' }, 'aria-label': `New cost per ${unit} for ${p.label}` });
+  const act = async (fn, msg) => { try { await fn(); toast(msg, 'ok'); reload(); } catch (e) { toast(e.message, 'error'); } };
+  const save = () => {
+    const v = input.value.trim();
+    if (v === '' || !(Number(v) >= 0)) { toast('Enter a price', 'error'); return; }
+    act(() => put(`/api/products/${p.id}/price`, { cost_per_box: Number(v) }), 'Price saved');
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  return h('tr', {}, td([h('b', {}, p.label), h('span', { class: 'code' }, `${p.caliber} · ${specOf(p)}`)]),
+    td(p.cost_per_box != null ? `${fmtMoney(p.cost_per_box)}/${unit}` : '—', 'num'), td(p.price_updated ? fmtPriceDate(p.price_updated) : 'never'), td(input, 'num'),
+    td([h('button', { class: 'btn sm primary', onclick: save }, 'Save'), ' ',
+      p.cost_per_box != null ? [h('button', { class: 'btn sm', onclick: () => act(() => put(`/api/products/${p.id}/price`, {}), 'Price confirmed') }, 'Still right'), ' '] : null,
+      h('button', { class: 'btn sm', onclick: () => act(() => del(`/api/products/${p.id}/price-review`), 'Dismissed') }, 'Dismiss')], 'actions'));
+}
+
 async function needsDetails() {
   const [d, calibers] = await Promise.all([get('/api/needs-details'), get('/api/calibers')]);
   const reload = () => { needsDetails(); refreshBadge(); };
   clear(main, h('h1', {}, 'Needs details'),
-    h('p', { class: 'sub' }, 'Barcodes scanned at the kiosk with no product yet, and products still missing a cost, manufacturer, bullet type or bullet weight. Boxes under unidentified codes are already counted; identify them to get rounds and calibers.'),
+    h('p', { class: 'sub' }, 'Barcodes scanned at the kiosk with no product yet, products still missing a cost, manufacturer, bullet type or bullet weight, and prices to confirm after a purchase. Boxes under unidentified codes are already counted; identify them to get rounds and calibers.'),
     d.count ? null : empty('Nothing needs attention. Every code has a product and every product is complete.'),
     d.unidentified.length ? [
       h('h2', {}, `Unidentified codes (${fmtInt(d.unidentified.length)})`),
@@ -741,6 +755,11 @@ async function needsDetails() {
         h('tr', {}, td([h('b', {}, p.label), h('span', { class: 'code' }, `${p.caliber} · ${p.spec}`)]),
           td(p.missing.map((m) => h('span', { class: 'tag miss' }, m))), qtyCell(p.boxes, p.single),
           td(h('button', { class: 'btn sm primary', onclick: () => productDialog(calibers, p, reload) }, 'Edit'), 'actions')))),
+    ] : null,
+    d.review.length ? [
+      h('h2', {}, `Prices to confirm (${fmtInt(d.review.length)})`),
+      h('p', { class: 'sub' }, 'A check in larger than the last 30 days of check outs looks like a purchase. Enter what you paid per box, keep the price on record, or dismiss it if the ammo was only returned.'),
+      table(['Product', ['On record', 'num'], 'Updated', ['New cost per box', 'num'], ''], d.review.map((p) => reviewRow(p, reload))),
     ] : null);
 }
 
@@ -758,7 +777,7 @@ async function products() {
     const list = await get('/api/products?' + qs);
     clear(holder, list.length ? table(['', 'Caliber', 'Product', 'Details', ['Cost per round', 'num'], 'Codes', ''], list.map((p) =>
       h('tr', {}, td(thumb(p.photo_codes[0] || p.codes[0], p.photo_codes.length > 0, load)), td(p.caliber), td(h('b', {}, p.label)), td(specOf(p) + (p.cost_per_box != null ? ` · ${fmtMoney(p.cost_per_box)}/${isSingle(p) ? 'round' : 'box'}` : '')), td([fmtPerRound(p.cost_per_round) || '—', p.price_updated && h('div', { class: 'muted', style: { fontSize: '12px', whiteSpace: 'nowrap' } }, fmtPriceDate(p.price_updated))], 'num'), td(p.codes.length ? codesOf(p.codes) : h('em', { class: 'muted' }, 'none')),
-        td([h('button', { class: 'btn sm', onclick: () => productDialog(calibers, p, load) }, 'Edit'), ' ', h('button', { class: 'btn sm', onclick: () => priceDialog(calibers, { product: { id: p.id, label: p.label } }, load) }, 'Price'), ' ',
+        td([h('button', { class: 'btn sm', onclick: () => productDialog(calibers, p, load) }, 'Edit'), ' ',
           h('button', { class: 'btn sm danger', onclick: () => confirmBox('Delete product?', `Delete ${p.label}? Its codes keep their history and go back to "unidentified".`, 'Delete', async () => { await del(`/api/products/${p.id}`); load(); refreshBadge(); }) }, 'Delete')], 'actions'))))
       : empty('No products match.'));
   };
@@ -767,7 +786,6 @@ async function products() {
   clear(main, h('h1', {}, 'Products'), h('div', { class: 'toolbar' }, calPick.el, q, h('span', { class: 'grow' }),
     h('a', { class: 'btn', href: '/api/export/products.csv' }, 'Export CSV'),
     h('button', { class: 'btn', onclick: () => importProducts(load) }, 'Import CSV'),
-    h('button', { class: 'btn', onclick: () => priceDialog(calibers, {}, load) }, 'Update prices'),
     h('button', { class: 'btn primary', onclick: () => productDialog(calibers, null, load) }, '+ New product')), holder);
   await load();
 }
@@ -1279,222 +1297,6 @@ async function magazineDialog(calibers, m, done, ticked, clone) {
   });
 }
 
-// ------------------------------------------------------------ price updates
-/** A modal whose body and buttons are replaced as a task moves from step to step. */
-function stepModal(title, onClose) {
-  const body = h('div'), actions = h('div', { class: 'actions' });
-  const close = () => { bg.remove(); onClose?.(); };
-  const bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal', style: { maxWidth: '980px' } }, h('h2', {}, title), body, actions));
-  document.body.append(bg);
-  return { close, show(content, buttons) { clear(body, content); clear(actions, buttons); } };
-}
-
-const priceLogLink = (job) => h('a', { href: `/api/prices/jobs/${job.id}/log`, target: '_blank', rel: 'noopener' }, 'View the search log');
-
-/** Pick which products to price, look their prices up, and save the ones you accept. */
-async function priceDialog(calibers, preset = {}, done = () => {}) {
-  let job = null, timer = null, plan = null, planError = '', picker = null, products = null, busy = false;
-  const modal = stepModal('Update prices', () => {
-    clearTimeout(timer);
-    if (job?.state === 'running') post(`/api/prices/jobs/${job.id}/cancel`).catch(() => {});
-    done();
-  });
-  const scope = h('select', { 'aria-label': 'What to update', onchange: () => { drawPick(); refresh(); } },
-    h('option', { value: 'all' }, 'All products'), h('option', { value: 'caliber' }, 'All products in a caliber'), h('option', { value: 'stale' }, 'Products not updated in 90+ days'), h('option', { value: 'product' }, 'One product'));
-  scope.value = preset.product ? 'product' : preset.caliberId ? 'caliber' : 'all';
-  const pickHolder = h('span');
-  const stock = h('input', { type: 'checkbox', checked: true, onchange: () => refresh() });
-  const stockLabel = h('label', { class: 'chk' }, stock, 'Only products with stock on hand');
-  const target = () => {
-    if (scope.value === 'all' || scope.value === 'stale') return { scope: scope.value, in_stock_only: stock.checked };
-    if (preset.product && scope.value === 'product') return { scope: 'product', id: preset.product.id };
-    try {
-      const id = picker.value();
-      return scope.value === 'caliber' ? { scope: 'caliber', id, in_stock_only: stock.checked } : { scope: 'product', id };
-    } catch { return null; }
-  };
-  const drawPick = async () => {
-    picker = null;
-    clear(pickHolder);
-    stockLabel.hidden = scope.value === 'product';
-    if (scope.value === 'caliber') {
-      picker = searchPicker(calibers, preset.caliberId ?? null, { placeholder: 'Type to search, e.g. 9mm or 45', none: 'No matching caliber', empty: 'No calibers yet.', bad: () => '', missing: '', onChange: refresh });
-      pickHolder.append(picker.el);
-    } else if (scope.value === 'product') {
-      if (preset.product) { pickHolder.append(h('b', {}, preset.product.label)); return; }
-      products ??= await get('/api/products');
-      picker = productPicker(products, { onChange: refresh });
-      pickHolder.append(picker.el);
-    }
-  };
-  let wait;
-  const refresh = () => { clearTimeout(wait); wait = setTimeout(async () => {
-    const t = target();
-    plan = null; planError = '';
-    const sig = JSON.stringify(t);
-    if (sig !== lastTarget) { unchecked.clear(); lastTarget = sig; }
-    if (t) { try { plan = await post('/api/prices/plan', t); } catch (e) { planError = e.message; } }
-    drawSetup();
-  }, 250); };
-  const lastNote = (r) => [r.confidence === 'none' ? null : h('span', { class: 'tag ' + (r.confidence === 'high' ? 'in' : 'out') }, r.confidence), r.note ? ` ${r.note}` : ''];
-
-  // Built once; only the summary and the product list are refreshed.
-  const unchecked = new Set(), boxes = new Map();
-  let lastTarget = '';
-  const info = h('div'), summary = h('p'), listBox = h('div');
-  const listed = () => scope.value !== 'product' && plan?.items?.length > 0;
-  const picked = () => (plan?.items ?? []).filter((i) => !i.note && !unchecked.has(i.id));
-  const drawSummary = () => {
-    if (!plan) { clear(summary); return; }
-    const sel = listed() ? picked() : null;
-    const calls = sel ? new Set(sel.map((i) => i.key)).size : plan.calls;
-    const minutes = calls / (plan.per_minute || 5);
-    clear(summary, h('b', {}, sel ? `${fmtInt(sel.length)} of ${fmtInt(plan.items.length)} products selected` : `${fmtInt(plan.products)} product${plan.products === 1 ? '' : 's'}`),
-      ` to check, using up to ${fmtInt(calls)} search${calls === 1 ? '' : 'es'} of your plan` + (calls ? ` (about ${minutes < 1 ? 'a minute' : `${Math.round(minutes * 10) / 10} minutes`})` : ''),
-      plan.daily_remaining != null ? h('span', { class: calls > plan.daily_remaining ? 'err' : 'muted' }, ` The service reported ${fmtInt(plan.daily_remaining)} request${plan.daily_remaining === 1 ? '' : 's'} left today.`) : null);
-    startBtn.disabled = !(plan.key_set && calls > 0);
-  };
-  const mark = (on) => { boxes.forEach((b, id) => { if (!b.disabled) { b.checked = on; if (on) unchecked.delete(id); else unchecked.add(id); } }); drawSummary(); };
-  const drawList = () => {
-    boxes.clear();
-    if (!listed()) { clear(listBox, plan && scope.value !== 'product' ? empty('No products match.') : null); return; }
-    const rows = plan.items.map((i) => {
-      const box = h('input', { type: 'checkbox', disabled: !!i.note, checked: !i.note && !unchecked.has(i.id), 'aria-label': `Check the price of ${i.label}`,
-        onchange: () => { if (box.checked) unchecked.delete(i.id); else unchecked.add(i.id); drawSummary(); } });
-      boxes.set(i.id, box);
-      return h('tr', {}, td(box), td([h('b', {}, i.label), i.note && h('div', { class: 'muted', style: { fontSize: '12px' } }, i.note)]), td(i.caliber), td(i.current != null ? fmtPerRound(i.current) : '—', 'num'),
-        td(i.price_updated ? fmtPriceDate(i.price_updated) : 'never', 'num'));
-    });
-    clear(listBox, h('div', { class: 'toolbar' }, h('button', { class: 'btn sm', type: 'button', onclick: () => mark(true) }, 'Select all'), h('button', { class: 'btn sm', type: 'button', onclick: () => mark(false) }, 'Select none')),
-      h('div', { class: 'serials' }, table(['', 'Product', 'Caliber', ['Now', 'num'], ['Updated', 'num']], rows, { sort: false })));
-  };
-  const setupEl = h('div', {},
-    h('p', { class: 'sub' }, 'Looks up current in-stock prices on AmmoSeek and sets each product to the average price per round of its matching listings (only those with shipping rating 5.0 or better and no purchase limit), with $0.025 a round added when shipping is not free and then your tax rate. You review the prices before anything is saved.'),
-    h('div', { class: 'toolbar' }, scope, pickHolder, stockLabel), info, summary, listBox);
-  const cancelBtn = h('button', { class: 'btn', type: 'button', onclick: () => modal.close() }, 'Cancel');
-  const startBtn = h('button', { class: 'btn primary', type: 'button', disabled: true, onclick: () => start() }, 'Check prices');
-  let view = '';
-  const drawSetup = () => {
-    const parts = [];
-    if (plan && !plan.key_set) parts.push(h('p', { class: 'err' }, 'Enter your parse.bot API key under Settings first.'));
-    if (planError) parts.push(h('p', { class: 'err' }, planError));
-    if (plan) {
-      if (!plan.options_loaded && plan.key_set) parts.push(h('p', { class: 'sub' }, 'Your calibers aren\'t matched to AmmoSeek yet. ', h('button', { class: 'btn sm', type: 'button', onclick: () => priceCalibers(refresh) }, 'Match calibers')));
-      else if (plan.unmatched.length) parts.push(h('p', { class: 'sub' }, `Not matched to an AmmoSeek caliber yet, so skipped: ${plan.unmatched.join(', ')}. `,
-        h('button', { class: 'btn sm', type: 'button', onclick: () => priceCalibers(refresh) }, 'Match calibers')));
-    }
-    clear(info, parts);
-    drawList();
-    drawSummary();
-    if (!plan) startBtn.disabled = true;
-    if (view !== 'setup') { view = 'setup'; modal.show(setupEl, [cancelBtn, startBtn]); }
-  };
-
-  const start = async () => {
-    const t = target();
-    if (listed()) t.ids = picked().map((i) => i.id);
-    try { job = await post('/api/prices/jobs', t); } catch (e) { planError = e.message; drawSetup(); return; }
-    drawRunning();
-    poll();
-  };
-  const drawRunning = () => { view = ''; modal.show(h('div', {},
-    h('p', {}, job.state === 'running' ? `Checked ${fmtInt(job.done)} of ${fmtInt(job.total)} products (${fmtInt(job.calls)} search${job.calls === 1 ? '' : 'es'})…` : 'Finishing…'),
-    h('progress', { max: job.total || 1, value: job.done, style: { width: '100%' } }),
-    h('p', { class: 'sub' }, `Searches are limited to ${fmtInt(job.per_minute)} a minute, so this can take a while. You can keep this window open or cancel and review what has been found so far. `, priceLogLink(job))),
-  [h('button', { class: 'btn', type: 'button', onclick: () => post(`/api/prices/jobs/${job.id}/cancel`).catch(() => {}) }, 'Cancel')]); };
-  const poll = async () => {
-    try { job = await get(`/api/prices/jobs/${job.id}`); } catch (e) { modal.show(h('p', { class: 'err' }, e.message), [h('button', { class: 'btn', type: 'button', onclick: modal.close }, 'Close')]); return; }
-    if (job.state === 'running') { drawRunning(); timer = setTimeout(poll, 1500); } else drawReview();
-  };
-
-  const drawReview = () => {
-    view = '';
-    const rows = job.results;
-    const boxes = new Map();
-    const apply = h('button', { class: 'btn primary', type: 'button' });
-    const count = () => { const n = [...boxes.values()].filter((b) => b.checked).length; apply.textContent = `Save ${fmtInt(n)} price${n === 1 ? '' : 's'}`; apply.disabled = !n || busy; };
-    const trs = rows.map((r) => {
-      const box = h('input', { type: 'checkbox', disabled: r.price == null, checked: r.price != null && (r.confidence === 'high' || r.confidence === 'medium'), onchange: count, 'aria-label': `Save the price for ${r.label}` });
-      boxes.set(r.id, box);
-      const change = r.price != null && r.current ? (r.price - r.current) / r.current : null;
-      return h('tr', {}, td(box), td([h('b', {}, r.label), ' ', h('span', { class: 'muted' }, r.caliber), matchLine(r.match)]), td(r.current != null ? fmtPerRound(r.current) : '—', 'num'),
-        td(r.price != null ? fmtPerRound(r.price) : '—', 'num'),
-        td(change == null ? '' : `${change > 0 ? '+' : ''}${Math.round(change * 100)}%`, 'num'), td(fmtInt(r.listings), 'num'), td(lastNote(r)));
-    });
-    const mark = (on) => boxes.forEach((b) => { if (!b.disabled) b.checked = on; count(); });
-    apply.addEventListener('click', async () => {
-      const items = rows.filter((r) => boxes.get(r.id).checked && r.price != null).map((r) => ({ product_id: r.id, price: r.price }));
-      busy = true; count();
-      try { const r = await post('/api/prices/apply', { items }); toast(`Saved ${fmtInt(r.saved)} price${r.saved === 1 ? '' : 's'}`, 'ok'); modal.close(); } catch (e) { toast(e.message, 'error'); busy = false; count(); }
-    });
-    modal.show(h('div', {},
-      job.message ? h('p', { class: 'err' }, job.message) : null,
-      job.state === 'cancelled' ? h('p', { class: 'sub' }, 'Cancelled. These are the products checked before it stopped.') : null,
-      h('p', { class: 'sub' }, `${fmtInt(job.calls)} search${job.calls === 1 ? '' : 'es'} used${job.daily_remaining != null ? `; the service reports ${fmtInt(job.daily_remaining)} request${job.daily_remaining === 1 ? '' : 's'} left today` : ''}. Prices are the average per round, with shipping and tax added, of matching in-stock listings with shipping 5.0+ and no purchase limit, ignoring single-round counts and prices under half or over double the current one; tick the ones to save. Low-confidence matches are not ticked. `, priceLogLink(job)),
-      h('div', { class: 'toolbar' }, h('button', { class: 'btn sm', type: 'button', onclick: () => mark(true) }, 'Tick all'), h('button', { class: 'btn sm', type: 'button', onclick: () => mark(false) }, 'Tick none')),
-      h('div', { class: 'serials' }, rows.length ? table(['', 'Product', ['Now', 'num'], ['New', 'num'], ['Change', 'num'], ['Listings', 'num'], 'Match'], trs, { sort: false }) : empty('Nothing was checked.'))),
-    [h('button', { class: 'btn', type: 'button', onclick: modal.close }, 'Close'), apply]);
-    count();
-  };
-
-  await drawPick();
-  drawSetup();
-  refresh();
-}
-
-/** Choose the AmmoSeek caliber that goes with each of your calibers. */
-async function priceCalibers(done = () => {}) {
-  const cfg = await get('/api/prices/config');
-  const picks = new Map();
-  const body = h('div');
-  const draw = (c) => {
-    if (!c.options.length) {
-      clear(body, h('p', { class: 'sub' }, 'Load AmmoSeek\'s caliber list first (this uses one search of your plan), then match each of your calibers to it.'),
-        h('button', { class: 'btn primary', type: 'button', onclick: async () => { try { draw(await post('/api/prices/options')); } catch (e) { toast(e.message, 'error'); } } }, 'Load AmmoSeek calibers'));
-      return;
-    }
-    const options = c.options.map((o) => ({ id: o.slug, name: o.label }));
-    picks.clear();
-    clear(body, h('p', { class: 'sub' }, 'Calibers are matched by name where possible. Fix any that are missing or wrong; an empty box skips that caliber.'),
-      h('p', { class: 'sub' }, '"Must include" and "Must exclude" are optional words (separated by spaces) that a listing\'s description must or must not contain, for example include "shot" and exclude "buck slug" to keep a birdshot caliber away from buckshot and slugs.'),
-      h('div', { class: 'serials' }, table(['Your caliber', ['Products', 'num'], 'AmmoSeek caliber', 'Keywords'], c.calibers.filter((x) => x.products).map((x) => {
-        const pick = searchPicker(options, x.slug, { placeholder: 'Type to search', none: 'No matching caliber', empty: '', optional: true, bad: (t) => `"${t}" is not an AmmoSeek caliber. Pick one from the list, or clear the box.`, missing: '' });
-        const inc = h('input', { value: x.include, maxlength: 80, placeholder: 'Must include', style: { width: '128px' }, 'aria-label': `Must include for ${x.name}` });
-        const exc = h('input', { value: x.exclude, maxlength: 80, placeholder: 'Must exclude', style: { width: '128px', marginTop: '4px' }, 'aria-label': `Must exclude for ${x.name}` });
-        picks.set(x.id, { pick, inc, exc, was: x.slug || null, wasInc: x.include, wasExc: x.exclude, name: x.name });
-        return h('tr', {}, td(h('b', {}, x.name)), td(fmtInt(x.products), 'num'), td(pick.el), td([inc, exc]));
-      }), { sort: false })));
-  };
-  draw(cfg);
-  dialog({ title: 'Match calibers to AmmoSeek', ok: 'Save', wide: true, body,
-    onOk: async () => {
-      for (const [id, { pick, inc, exc, was, wasInc, wasExc, name }] of picks) {
-        let slug;
-        try { slug = pick.value(); } catch (e) { throw new Error(`${name}: ${e.message}`); }
-        const change = {};
-        if ((slug || null) !== was) change.slug = slug || '';
-        if (inc.value.trim() !== wasInc) change.include = inc.value.trim();
-        if (exc.value.trim() !== wasExc) change.exclude = exc.value.trim();
-        if (Object.keys(change).length) await put(`/api/prices/calibers/${id}`, change);
-      }
-      done();
-    } });
-}
-
-/** Settings: the price service key and how fast to search. */
-function priceForm(cfg) {
-  const key = h('input', { type: 'password', autocomplete: 'off', size: 34, placeholder: cfg.key_set ? 'Key saved (type to replace it)' : 'parse.bot API key' });
-  const rate = h('input', { type: 'number', min: 1, max: 250, step: 1, value: cfg.per_minute, style: { width: '80px' } });
-  const tax = h('input', { type: 'number', min: 0, max: 30, step: 0.001, value: cfg.tax_percent ?? 0, style: { width: '80px' } });
-  return h('div', {},
-    h('form', { class: 'toolbar', onsubmit: async (e) => {
-      e.preventDefault();
-      try { await put('/api/prices/settings', { key: key.value, per_minute: Number(rate.value) || 5, tax_percent: Number(tax.value) || 0 }); toast('Saved', 'ok'); settings(); } catch (er) { toast(er.message, 'error'); }
-    } }, key, h('label', {}, 'Searches per minute ', rate), h('label', {}, 'Tax % ', tax), h('button', { class: 'btn primary', type: 'submit' }, 'Save'),
-    cfg.key_set && h('button', { class: 'btn', type: 'button', onclick: async () => { await del('/api/prices/key'); toast('Key removed', 'ok'); settings(); } }, 'Remove key')),
-    h('div', { class: 'toolbar' }, h('button', { class: 'btn', type: 'button', onclick: () => priceCalibers() }, 'Match calibers to AmmoSeek…')));
-}
-
 // ----------------------------------------------------------------- settings
 const lockoutText = (s) => (s % 3600 === 0 ? `${s / 3600} hour${s === 3600 ? '' : 's'}` : s % 60 === 0 ? `${s / 60} minute${s === 60 ? '' : 's'}` : `${s} seconds`);
 
@@ -1541,7 +1343,7 @@ function soundForm(cur) {
 async function settings(restored) {
   const pin = (ph) => h('input', { type: 'password', inputmode: 'numeric', pattern: '\\d{4}', maxlength: 4, placeholder: ph, autocomplete: 'off', style: { width: '110px' } });
   const cur = pin('Current'), nw = pin('New'), cf = pin('Confirm');
-  const [locks, prefs, priceCfg] = await Promise.all([get('/api/security/lockouts'), get('/api/settings'), get('/api/prices/config')]);
+  const [locks, prefs] = await Promise.all([get('/api/security/lockouts'), get('/api/settings')]);
   const photoToggle = h('input', { type: 'checkbox', checked: prefs.photo_prompt, onchange: async (e) => {
     try { await put('/api/settings', { photo_prompt: e.target.checked }); toast('Saved', 'ok'); } catch (er) { toast(er.message, 'error'); e.target.checked = !e.target.checked; }
   } });
@@ -1563,9 +1365,6 @@ async function settings(restored) {
       'Ask for a photo of the box at the kiosk when a brand-new barcode is scanned (needs a camera on the Pi)'),
     h('div', {}, h('label', { class: 'chk', style: { fontSize: '15px', color: 'var(--text)' } }, flipToggle,
       'Turn the camera image upside down (for a camera mounted the other way up; it applies to the live view and the saved photo)')),
-    h('h2', {}, 'Ammo prices'),
-    h('p', { class: 'sub' }, 'Current market prices come from AmmoSeek listings through parse.bot, an unofficial third-party service. Get a parse.bot API key, enter it here, and set the searches per minute your plan allows. Prices are looked up only when you choose Update prices on the Products page.'),
-    priceForm(priceCfg),
     h('h2', {}, 'Kiosk sounds'),
     h('p', { class: 'sub' }, 'Beeps when the kiosk scans an item, hits an error, or finishes a batch. The kiosk picks up changes the next time it returns to the home screen. Test sound plays on this device, so the kiosk\'s speaker may sound different.'),
     soundForm(prefs.sound),

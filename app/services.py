@@ -75,6 +75,7 @@ def product_dict(p: Product | None) -> dict | None:
         "cost_per_box": p.cost_per_box,
         "cost_per_round": round(p.cost_per_box / p.rounds_per_box, 4) if p.cost_per_box is not None else None,
         "price_updated": iso(p.price_updated) if p.price_updated else None,
+        "price_review_at": iso(p.price_review_at) if p.price_review_at else None,
         "notes": p.notes,
         "indoor_safe": bool(p.indoor_safe),
         "case_material": p.case_material or "",
@@ -136,11 +137,11 @@ def box_count(items: list[dict]) -> int:
     return sum(i["boxes"] for i in items if i["rounds_per_box"] != 1)
 
 
-CASE_MATERIALS = ["Brass", "Steel", "Aluminum", "Composite", "Alloy"]  # the case materials AmmoSeek offers
+CASE_MATERIALS = ["Brass", "Steel", "Aluminum", "Composite", "Alloy"]
 
 
 def canonical_case(value: str | None) -> str:
-    """The AmmoSeek spelling of a case material ("" for none); raises ValueError for anything else."""
+    """The standard spelling of a case material ("" for none); raises ValueError for anything else."""
     text = (value or "").strip()
     if not text:
         return ""
